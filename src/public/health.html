@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>API Health</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #f8fafc;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 2rem;
+      color: #0f172a;
+    }
+
+    .card {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 2rem;
+      width: 100%;
+      max-width: 520px;
+    }
+
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      margin-bottom: 1.5rem;
+    }
+
+    .service-label {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #94a3b8;
+      margin-bottom: 4px;
+    }
+
+    .service-name {
+      font-size: 20px;
+      font-weight: 500;
+      color: #0f172a;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: #f0fdf4;
+      color: #15803d;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 4px 12px;
+      border-radius: 20px;
+      border: 1px solid #bbf7d0;
+    }
+
+    .badge-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #16a34a;
+    }
+
+    .badge.degraded { background:#fffbeb; color:#b45309; border-color:#fde68a; }
+    .badge.degraded .badge-dot { background:#d97706; }
+    .badge.down     { background:#fef2f2; color:#b91c1c; border-color:#fecaca; }
+    .badge.down .badge-dot     { background:#dc2626; }
+
+    .divider { height: 1px; background: #e2e8f0; margin: 1.25rem 0; }
+
+    .row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 9px 0;
+      border-bottom: 1px solid #f1f5f9;
+    }
+    .row:last-child { border-bottom: none; }
+
+    .row-label {
+      font-size: 13px;
+      color: #64748b;
+    }
+
+    .row-value {
+      font-size: 13px;
+      font-weight: 500;
+      font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+      color: #0f172a;
+    }
+
+    .ok    { color: #15803d; }
+    .warn  { color: #b45309; }
+    .error { color: #b91c1c; }
+
+    .footer {
+      margin-top: 1.25rem;
+      font-size: 11px;
+      color: #94a3b8;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+
+    <div class="header">
+      <div>
+        <p class="service-label">Service status</p>
+        <h1 class="service-name" id="service-name">Loading…</h1>
+      </div>
+      <span class="badge" id="badge">
+        <span class="badge-dot"></span>
+        <span id="badge-text">Checking</span>
+      </span>
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="row">
+      <span class="row-label">Status</span>
+      <span class="row-value ok" id="status">—</span>
+    </div>
+    <div class="row">
+      <span class="row-label">Environment</span>
+      <span class="row-value" id="env">—</span>
+    </div>
+    <div class="row">
+      <span class="row-label">Version</span>
+      <span class="row-value" id="version">—</span>
+    </div>
+    <div class="row">
+      <span class="row-label">Node.js</span>
+      <span class="row-value" id="node">—</span>
+    </div>
+    <div class="row">
+      <span class="row-label">Uptime</span>
+      <span class="row-value" id="uptime">—</span>
+    </div>
+    <div class="row">
+      <span class="row-label">Memory (RSS)</span>
+      <span class="row-value" id="memory">—</span>
+    </div>
+    <div class="row">
+      <span class="row-label">PID</span>
+      <span class="row-value" id="pid">—</span>
+    </div>
+    <div class="row">
+      <span class="row-label">Timestamp</span>
+      <span class="row-value" id="timestamp">—</span>
+    </div>
+
+    <div class="divider"></div>
+    <p class="footer" id="footer">GET /health · 200 OK</p>
+
+  </div>
+
+  <script>
+    function formatUptime(seconds) {
+      const d = Math.floor(seconds / 86400);
+      const h = Math.floor((seconds % 86400) / 3600);
+      const m = Math.floor((seconds % 3600) / 60);
+      const s = Math.floor(seconds % 60);
+      if (d > 0) return `${d}d ${h}h ${m}m`;
+      if (h > 0) return `${h}h ${m}m ${s}s`;
+      return `${m}m ${s}s`;
+    }
+
+    function formatBytes(bytes) {
+      return (bytes / 1024 / 1024).toFixed(1) + ' MB';
+    }
+
+    async function fetchHealth() {
+      try {
+        const res  = await fetch('/health');
+        const data = await res.json();
+
+        document.getElementById('service-name').textContent = data.service ?? 'API';
+        document.getElementById('status').textContent       = data.status  ?? 'OK';
+        document.getElementById('env').textContent         = data.env      ?? '—';
+        document.getElementById('version').textContent     = data.version  ?? '—';
+        document.getElementById('node').textContent        = data.node     ?? '—';
+        document.getElementById('uptime').textContent      = formatUptime(data.uptime ?? 0);
+        document.getElementById('memory').textContent      = formatBytes(data.memory?.rss ?? 0);
+        document.getElementById('pid').textContent         = data.pid      ?? '—';
+        document.getElementById('timestamp').textContent   = new Date(data.timestamp).toISOString();
+
+        const badge     = document.getElementById('badge');
+        const badgeText = document.getElementById('badge-text');
+        badge.className = 'badge';
+        badgeText.textContent = 'Operational';
+
+        document.getElementById('footer').textContent = `GET /health · ${res.status} OK`;
+
+      } catch (err) {
+        document.getElementById('service-name').textContent = 'API';
+        document.getElementById('status').textContent       = 'Unreachable';
+        document.getElementById('status').className        = 'row-value error';
+
+        const badge     = document.getElementById('badge');
+        const badgeText = document.getElementById('badge-text');
+        badge.className = 'badge down';
+        badgeText.textContent = 'Down';
+
+        document.getElementById('footer').textContent = 'Could not reach /health endpoint';
+      }
+    }
+
+    fetchHealth();
+    setInterval(fetchHealth, 15000);
+  </script>
+</body>
+</html>

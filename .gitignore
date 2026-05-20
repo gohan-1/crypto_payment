@@ -1,0 +1,22 @@
+# Node modules
+node_modules/
+
+# Yarn error logs
+yarn-error.log
+
+# Environment variables
+.env*
+!.env*.example
+
+# Code coverage
+coverage/
+
+# Project directories (never add Project_v1)
+Project_v1/
+.Project_v1/
+
+# Optional: OS-specific files
+.DS_Store
+Thumbs.db
+
+src/logs/*.log
