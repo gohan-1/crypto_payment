@@ -9,6 +9,7 @@ const { da } = require('zod/locales');
 // ── Status map: Triple-A raw → your PaymentStatus enum ───────────────────────
 const STATUS_MAP = {
     paid:               'CONFIRMED',
+    hold:                'HOLD',
     new:                'WAITING',
     pending:            'WAITING',
     unresolved:         'WAITING',
@@ -20,6 +21,7 @@ const STATUS_MAP = {
     processed:          'CONFIRMED',
     failed:             'FAILED',
     rejected:           'FAILED',
+    good:                   'GOOD'
 };
 
 class TripleAProvider extends GatewayInterface {
@@ -133,6 +135,7 @@ class TripleAProvider extends GatewayInterface {
     }) {
         logger.info('[triplea] createPayment() called');
 
+
         const requestBody = {
             type: "triplea",
             merchant_key: this._merchantKey,
@@ -181,7 +184,6 @@ class TripleAProvider extends GatewayInterface {
             };
 
         } catch (err) {
-            console.log(err)
             const status = err.response?.status;
             const body   = err.response?.data;
 
@@ -297,30 +299,65 @@ class TripleAProvider extends GatewayInterface {
         };
     }
 
-    // ── verifyWebhookSignature ────────────────────────────────────────────────
-    verifyWebhookSignature(rawBody, headers) {
-        const receivedSig = headers['x-triple-a-signature'];
-        if (!receivedSig) return false;
+verifyWebhookSignature(rawBody, headers) {
+  const sigHeader = headers['triplea-signature'];
+  if (!sigHeader) return false;
 
-        try {
-            const bodyStr  = Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : rawBody;
-            const expected = crypto
-                .createHmac('sha256', this._notifySecret)
-                .update(bodyStr)
-                .digest('hex');
 
-            const a = Buffer.from(expected,    'hex');
-            const b = Buffer.from(receivedSig, 'hex');
-            if (a.length !== b.length) return false;
-            return crypto.timingSafeEqual(a, b);
-        } catch {
-            return false;
-        }
+  
+
+  let timestamp, signature;
+
+  try {
+    // Parse: "t=1234567890,v1=abcdef1234..."
+    for (const part of sigHeader.split(',')) {
+      const [key, value] = part.split('=');
+      if (key === 't') timestamp = value;
+      if (key === 'v1') signature = value;
     }
+
+    if (!timestamp || !signature) return false;
+
+    console.log(signature)
+    //    // Convert raw body to string
+    // const bodyStr = Buffer.isBuffer(rawBody)
+    //   ? rawBody.toString('utf8')
+    //   : rawBody;
+
+    // Triple‑A signing format: `${timestamp}.${body}`
+    const expected = crypto
+      .createHmac('sha256', this._notifySecret)
+      .update(`${timestamp}.${rawBody}`)
+      .digest('hex');
+
+    console.log(expected)
+    const a = Buffer.from(expected, 'hex');
+    const b = Buffer.from(signature, 'hex');
+
+    // Must be equal length
+    if (a.length !== b.length) return false;
+
+    // Timing‑safe comparison
+    const validSig = crypto.timingSafeEqual(a, b);
+
+    // Timestamp tolerance (5 minutes)
+    const now = Math.floor(Date.now() / 1000);
+    const withinTolerance = Math.abs(now - Number(timestamp)) <= 300;
+
+    return validSig && withinTolerance;
+  } catch (err) {
+    return false;
+  }
+}
+
+
 
     // ── normalizeWebhookPayload ───────────────────────────────────────────────
     normalizeWebhookPayload(raw) {
-        const isPayment = !!raw.payment_reference;
+        const isPayment = raw.event
+
+
+        console.log(raw.status)
 
         return {
             gatewayPaymentId: isPayment
@@ -332,8 +369,8 @@ class TripleAProvider extends GatewayInterface {
             actuallyPaid:     raw.crypto_amount_paid != null
                                 ? String(raw.crypto_amount_paid)
                                 : null,
-            outcomeAmount:    raw.order_amount    != null ? String(raw.order_amount)    : null,
-            outcomeCurrency:  raw.order_currency  ?? null,
+            outcomeAmount:    raw.receive_amount    != null ? String(raw.order_amount)    : null,
+            outcomeCurrency:  raw.crypto_currency  ?? null,
             transactionHash:  raw.txid            ?? raw.transaction_hash ?? null,
             type:             isPayment ? 'payment' : 'payout',
         };

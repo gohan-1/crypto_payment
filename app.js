@@ -3,14 +3,31 @@ const helmet = require('helmet');
 const compression = require('compression');
 const cors = require('cors');
 const passport = require('passport');
-const httpStatus = require('http-status').default;
-const path = require('path')
-const registry = require('./src/registerProviders')
+const path = require('path');
+const logger = require('./src/config/logger');
+
+// ── Global Process Resilience Listeners ──────────────────────────────────────
+process.on('uncaughtException', (err) => {
+    logger.error('CRITICAL: Uncaught Exception caught at process level!', {
+        message: err.message,
+        stack: err.stack
+    });
+    // In production, keep running or rely on process managers (PM2/Docker) to handle restarts gracefully.
+});
+
+process.on('unhandledRejection', (reason, promise) => {
+    logger.error('CRITICAL: Unhandled Promise Rejection caught at process level!', {
+        reason: reason?.message || reason,
+        stack: reason?.stack
+    });
+});
+
+// Initialize provider registration
+const registry = require('./src/registerProviders');
  
 const config = require('./src/config/config');
 const morgan = require('./src/config/morgan');
-// const { jwtStrategy } = require('./config/passport');
-const { authLimiter } = require('./src/middlewares/rateLimiter');
+const { jwtStrategy } = require('./src/config/passport');
 const { errorConverter, errorHandler } = require('./src/middlewares/error');
 const ApiError = require('./src/utils/ApiError');
 
@@ -30,10 +47,6 @@ app.use(express.json());
 // parse urlencoded request body
 app.use(express.urlencoded({ extended: true }));
 
-
-
-
-
 // gzip compression
 app.use(compression());
 
@@ -43,33 +56,23 @@ app.options('/', cors());
 
 // jwt authentication
 app.use(passport.initialize());
-// passport.use('jwt', jwtStrategy);
+passport.use('jwt', jwtStrategy);
 
 app.use(express.static(path.join(__dirname, 'public')));
+
+// Mount main routing hierarchy
 const routes = require('./src/routes');
 app.use('/api', routes);
+
 // send back a 404 error for any unknown api request
 app.use((req, res, next) => {
-  next(new ApiError(httpStatus.NOT_FOUND, 'Not found'));
+  next(new ApiError(404, 'API Route not found', true, '', 'server', 'NOT_FOUND'));
 });
-
-app.use((err, _req, res, _next) => {
- 
-  if (err.isGateway) {
-    return res.status(502).json({ error: 'Payment gateway error', detail: err.message });
-  }
-  if (err.status) {
-    return res.status(err.status).json({ error: err.message });
-  }
-  return res.status(500).json({ error: 'Internal server error' });
-});
-
 
 // convert error to ApiError, if needed
 app.use(errorConverter);
 
-// handle error
+// handle error (returns standardized JSON error envelope)
 app.use(errorHandler);
-
 
 module.exports = app;

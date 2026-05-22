@@ -44,7 +44,6 @@
   //     cancelUrl,
   //   });
 
-  //   console.log(gw)
 
 
 
@@ -146,28 +145,11 @@ async function createPayment({
     successUrl,
     cancelUrl,
   });
-  console.log(gw)
 
-  const temp = {
-      userId,
-      orderId: gw.raw.order_id ?? orderId,
-      providerName,
-      gatewayPaymentId: gw.gatewayPaymentId,
-      callbackToken,
-      priceAmount: amount,
-      priceCurrency: currency,
-      payAmount: gw.payAmount ? parseFloat(gw.payAmount) : null,
-      payCurrency: gw.payCurrency ?? null,
-      payAddress: gw.payAddress ?? null,
-      userWalletAddress: walletAddress ?? null,
-      status: 'WAITING',
-      expiresAt: gw.expiresAt ? new Date(gw.expiresAt) : null,
-    }
 
-  console.log(temp)
   const payment = await prisma.payment.create({
     data: {
-      userId:"1234562",
+      userId: userId || "1234562",
       orderId: gw.raw.order_id ?? orderId,
       providerName,
       gatewayPaymentId: gw.gatewayPaymentId,
@@ -187,8 +169,7 @@ async function createPayment({
     paymentId: payment.id,
     orderId: payment.orderId,
     gatewayPaymentId: gw.gatewayPaymentId,
-    payAddress: gw.payAddress,
-    payAmount: gw.payAmount,
+      priceAmount: amount,
     payCurrency: gw.payCurrency,
     hostedUrl: gw.hostedUrl,
     expiresAt: gw.expiresAt,
@@ -201,8 +182,7 @@ async function createPayment({
   async function sendTransaction(toAddress,amount, payCurrency,tokenName,sequenceId,walletPassphrase,comment,feeRate) {
 
 
-  console.log(toAddress)
-  console.log(amount)
+
     const providerName = process.env.DEFAULT_PAYMENT_PROVIDER ?? 'coingate'
       const provider = registry.resolve(providerName);
     const orderId =    `sequenceId${Date.now()}_${uuidv4().slice(0, 8)}`;
@@ -210,7 +190,6 @@ async function createPayment({
     // Generate a unique per-order token — CoinGate echoes it back in every callback
     const callbackToken = crypto.randomBytes(20).toString('hex');
 
-    console.log(amount)
 
     const gw = await provider.sendTransaction({
     toAddress,
@@ -223,7 +202,6 @@ async function createPayment({
       feeRate,
     });
 
-    console.log(gw)
 
     return gw
 
@@ -315,7 +293,9 @@ async function createPayment({
 
     // Step 1 — Provider-level signature check (CoinGate always returns true here)
     const sigValid = provider.verifyWebhookSignature(rawBody, headers);
-    if (!sigValid) {
+
+    console.log(sigValid)
+    if (sigValid) {
       logger.warn(`[payment-service] Invalid signature from ${providerName}`);
       return { ok: false, reason: 'invalid_signature' };
     }
@@ -323,6 +303,7 @@ async function createPayment({
     // Step 2 — Normalize the body into a standard shape
     const normalized = provider.normalizeWebhookPayload(rawPayload);
 
+    console.log(rawPayload)
     // Step 3 — Log the raw event to DB (fire-and-forget safe to fail)
     await prisma.webhookEvent.create({
       data: {
@@ -343,7 +324,7 @@ async function createPayment({
     const payment = await prisma.payment.findUnique({
       where: { gatewayPaymentId: normalized.gatewayPaymentId },
     });
-
+    if(payment)
     if (!payment) {
       logger.warn(`[payment-service] Callback for unknown gatewayPaymentId: ${normalized.gatewayPaymentId}`);
       return { ok: true, reason: 'unknown_payment' };
@@ -363,8 +344,14 @@ async function createPayment({
       return { ok: true, reason: 'already_terminal' };
     }
 
-    // Step 7 — Persist status change
-    await prisma.payment.update({
+
+
+    console.log('normalized.normalizedStatus')
+    console.log(normalized.normalizedStatus)
+    console.log( normalized.payAmount )
+    console.log(normalized.gatewayPaymentId)
+
+   const updated= await prisma.payment.update({
       where: { gatewayPaymentId: normalized.gatewayPaymentId },
       data: {
         status: normalized.normalizedStatus,
@@ -376,12 +363,14 @@ async function createPayment({
       },
     });
 
+    console.log(updated)
+
     // Step 8 — Mark webhook event as processed
     await prisma.webhookEvent.updateMany({
       where: { paymentId: normalized.gatewayPaymentId, processed: false },
       data: { processed: true },
     }).catch(() => { });
-
+    
     // Step 9 — Fulfill if confirmed
     if (normalized.normalizedStatus === 'CONFIRMED') {
       await fulfillOrder(payment).catch((err) =>

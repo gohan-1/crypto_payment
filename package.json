@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node bin/www",
     "dev": "nodemon bin/www",
-    "test": "echo \"Error: no test specified\" && exit 1"
+     "test": "mocha tests/**/*.test.js"
   },
   "keywords": [],
   "author": "",
@@ -19,6 +19,7 @@
     "@prisma/adapter-pg": "^7.8.0",
     "@prisma/client": "^7.8.0",
     "axios": "^1.15.2",
+    "bcryptjs": "^3.0.3",
     "bitgo": "^50.35.0",
     "compression": "^1.8.1",
     "cors": "^2.8.6",
@@ -28,6 +29,7 @@
     "express-rate-limit": "^8.4.1",
     "helmet": "^8.1.0",
     "http-status": "^2.1.0",
+    "jsonwebtoken": "^9.0.3",
     "morgan": "^1.10.1",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",
@@ -39,7 +41,10 @@
     "zod": "^4.3.6"
   },
   "devDependencies": {
-    "nodemon": "^3.1.14"
+    "chai": "^6.2.2",
+    "mocha": "^11.7.6",
+    "nodemon": "^3.1.14",
+    "sinon": "^22.0.0"
   },
   "packageManager": "yarn@4.14.1"
 }

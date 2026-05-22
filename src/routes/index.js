@@ -1,49 +1,28 @@
+'use strict';
+
 const express = require('express');
-// const authRoute = require('./auth.route');
+const auth = require('../middlewares/auth');
 const webhookRoute = require('./webhook.route');
 const healthRoute = require('./health.route');
-const paymentRoute = require('./payments.route')
-const walletconnectRoute = require('./walletconnect.route')
+const paymentRoute = require('./payments.route');
+const walletconnectRoute = require('./walletconnect.route');
+const authRoute =  require('./auth.route')
 const docsRoute = require('./docs.route');
 const config = require('../config/config');
 
 const router = express.Router();
 
-const defaultRoutes = [
-  {
-    path: '/payments',
-    route: paymentRoute,
-  },
-  {
-    path: '/',
-    route: healthRoute,
-  },
-    {
-    path: '/walletconnect',
-    route: walletconnectRoute,
-  },
-   {
-    path: '/webhooks',
-    route: webhookRoute,
-  },
-
-];
-
-const devRoutes = [
-  // routes available only in development mode
-  {
-    path: '/docs',
-    route: docsRoute,
-  },
-];
-
-defaultRoutes.forEach((route) => {
-  router.use(route.path, route.route);
-});
+// Define routes with specific authentication requirements
+router.use('/payments', auth, paymentRoute);
+router.use('/walletconnect', auth, walletconnectRoute);
+router.use('/webhooks', webhookRoute); // MUST remain public for payment provider callback callbacks
+router.use('/', healthRoute); // Public health check endpoint
+router.use('/user',authRoute);
 
 
- devRoutes.forEach((route) => {
-    router.use(route.path, route.route);
-  });
+// Dev-only routes
+if (config.env === 'development') {
+    router.use('/docs', docsRoute);
+}
 
 module.exports = router;

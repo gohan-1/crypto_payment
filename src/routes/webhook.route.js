@@ -2,13 +2,13 @@
 
 const express = require('express');
 const router = express.Router();
+const bodyParser = require('body-parser');
 const webhookController = require('../controllers/webhook.controller');
 
 
 router.post(
-  '/:provider',
+  '/:provider',bodyParser.raw({type: 'application/json'}), 
   (req, res, next) => {
-    console.log(req)
     const contentType = req.headers['content-type'] ?? '';
  
     if (contentType.includes('application/json')) {

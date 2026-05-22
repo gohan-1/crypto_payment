@@ -6,18 +6,157 @@ datasource db {
   provider = "postgresql"
 }
 
+
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// Enhanced User
+// ─────────────────────────────────────────────────────────────────────────────
 model User {
-  id           String    @id @default(uuid())
+  id           String    @id @default(cuid())
   email        String    @unique
   name         String?
   passwordHash String?
   isActive     Boolean   @default(true)
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
-  payments     Payment[]
 
+  payments     Payment[]
+  apiKeys      ApiKey[]
+  webhookSubs  MerchantWebhookSubscription[]
+  ledgerLines  LedgerLine[]
+  refreshTokens RefreshToken[]
+
+  @@index([email])
   @@map("users")
 }
+
+
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// Refresh Tokens
+// ─────────────────────────────────────────────────────────────────────────────
+model RefreshToken {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id])
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@index([tokenHash])
+}
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// Merchant API Keys
+// ─────────────────────────────────────────────────────────────────────────────
+model ApiKey {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id])
+
+  label       String?
+  publicKey   String    @unique
+  secretHash  String
+  prefix      String
+  environment String    @default("live")
+  isActive    Boolean   @default(true)
+  lastUsedAt  DateTime?
+  expiresAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([publicKey])
+  @@index([userId])
+}
+
+
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// Outbound Merchant Webhook Subscriptions
+// ─────────────────────────────────────────────────────────────────────────────
+model MerchantWebhookSubscription {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id])
+
+  url          String
+  secret       String
+  events       String[]  @default(["payment.confirmed", "payment.failed"])
+  isActive     Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  deliveries   WebhookDelivery[]
+
+  @@index([userId])
+}
+
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// Outbound Webhook Delivery Log
+// ─────────────────────────────────────────────────────────────────────────────
+model WebhookDelivery {
+  id              String    @id @default(cuid())
+  subscriptionId  String
+  subscription    MerchantWebhookSubscription @relation(fields: [subscriptionId], references: [id])
+
+  paymentId       String?
+  event           String
+  payload         Json
+  attempt         Int       @default(1)
+  maxAttempts     Int       @default(5)
+  nextRetryAt     DateTime?
+  statusCode      Int?
+  responseBody    String?
+  succeeded       Boolean   @default(false)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([subscriptionId])
+  @@index([succeeded, nextRetryAt])
+}
+
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// Idempotency Keys
+// ─────────────────────────────────────────────────────────────────────────────
+model IdempotencyKey {
+  id           String    @id @default(cuid())
+  userId       String
+  key          String
+  endpoint     String
+  responseCode Int
+  responseBody Json
+  expiresAt    DateTime
+  createdAt    DateTime  @default(now())
+
+  @@unique([userId, key, endpoint])
+  @@index([expiresAt])
+}
+
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// Double-Entry Ledger
+// ─────────────────────────────────────────────────────────────────────────────
+model LedgerLine {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id])
+
+  paymentId    String?
+  type         String
+  amount       Decimal   @db.Decimal(18, 8)
+  currency     String
+  description  String?
+  balanceAfter Decimal   @db.Decimal(18, 8)
+  createdAt    DateTime  @default(now())
+
+  @@index([userId])
+  @@index([paymentId])
+}
+
+
 
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -92,4 +231,6 @@ enum PaymentStatus {
   FAILED
   EXPIRED
   PARTIALLY_PAID
+  HOLD
+  GOOD
 }

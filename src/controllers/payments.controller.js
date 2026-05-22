@@ -3,9 +3,14 @@
 const logger         = require('../config/logger');
 const paymentService = require('../services/payments.service');
 const registry       = require('../services/gateway.registry');
+const prisma         = require('../config/database');
+const ApiError       = require('../utils/ApiError');
+const { generateOrderId } = require('../utils/orderId');
 
-
-
+// ─────────────────────────────────────────────────────────────────────────────
+//  POST /api/payments/payout/fiat
+//  Create a fiat outbound payout (Triple-A)
+// ─────────────────────────────────────────────────────────────────────────────
 exports.createFiatPayout = async (req, res, next) => {
     try {
         const {
@@ -20,15 +25,20 @@ exports.createFiatPayout = async (req, res, next) => {
             recipientCountry,
             reference,
             remarks,
-            userId,
         } = req.body;
  
+        const userId = req.user?.id || 'system';
+
         if (!transferCurrency || !transferAmount || !recipientName ||
             !recipientBankCode || !recipientAccountNumber) {
-            return res.status(400).json({
-                error:   'VALIDATION_ERROR',
-                message: 'transferCurrency, transferAmount, recipientName, recipientBankCode and recipientAccountNumber are required',
-            });
+            throw new ApiError(
+                400,
+                'transferCurrency, transferAmount, recipientName, recipientBankCode and recipientAccountNumber are required',
+                true,
+                '',
+                'controller:payments',
+                'VALIDATION_ERROR'
+            );
         }
  
         const result = await paymentService.createFiatPayout({
@@ -48,7 +58,7 @@ exports.createFiatPayout = async (req, res, next) => {
         // Persist to DB as a payout record
         const payout = await prisma.payment.create({
             data: {
-                userId:           userId ?? 'system',
+                userId:           userId,
                 orderId:          reference ?? result.transferId,
                 providerName:     'triplea',
                 gatewayPaymentId: result.transferId,
@@ -67,26 +77,26 @@ exports.createFiatPayout = async (req, res, next) => {
         });
  
         return res.status(201).json({
-            payoutId:         result.transferId,
-            internalId:       payout?.id ?? null,
-            status:           result.status,
-            normalizedStatus: result.normalizedStatus,
-            transferCurrency: result.transferCurrency,
-            transferAmount:   result.transferAmount,
-            estimatedFee:     result.estimatedFee,
-            provider:         'triplea',
+            success: true,
+            data: {
+                payoutId:         result.transferId,
+                internalId:       payout?.id ?? null,
+                status:           result.status,
+                normalizedStatus: result.normalizedStatus,
+                transferCurrency: result.transferCurrency,
+                transferAmount:   result.transferAmount,
+                estimatedFee:     result.estimatedFee,
+                provider:         'triplea',
+            }
         });
     } catch (err) {
-        if (err.isGateway) {
-            return res.status(err.statusCode).json({ error: 'GATEWAY_ERROR', message: err.message });
-        }
         next(err);
     }
 };
  
 // ─────────────────────────────────────────────────────────────────────────────
-//  POST /api/triplea/payout/crypto
-//  Create a crypto on-chain payout
+//  POST /api/payments/payout/crypto
+//  Create a crypto on-chain payout (Triple-A)
 // ─────────────────────────────────────────────────────────────────────────────
 exports.createCryptoPayout = async (req, res, next) => {
     try {
@@ -95,14 +105,19 @@ exports.createCryptoPayout = async (req, res, next) => {
             payCurrency,
             amount,
             reference,
-            userId,
         } = req.body;
  
+        const userId = req.user?.id || 'system';
+
         if (!toAddress || !payCurrency || !amount) {
-            return res.status(400).json({
-                error:   'VALIDATION_ERROR',
-                message: 'toAddress, payCurrency and amount are required',
-            });
+            throw new ApiError(
+                400,
+                'toAddress, payCurrency and amount are required',
+                true,
+                '',
+                'controller:payments',
+                'VALIDATION_ERROR'
+            );
         }
  
         const result = await paymentService.createCryptoPayout({
@@ -115,7 +130,7 @@ exports.createCryptoPayout = async (req, res, next) => {
         // Persist to DB
         const payout = await prisma.payment.create({
             data: {
-                userId:           userId ?? 'system',
+                userId:           userId,
                 orderId:          reference ?? result.payoutId,
                 providerName:     'triplea',
                 gatewayPaymentId: result.payoutId,
@@ -135,107 +150,95 @@ exports.createCryptoPayout = async (req, res, next) => {
  
         const httpStatus = result.normalizedStatus === 'WAITING' ? 202 : 200;
         return res.status(httpStatus).json({
-            payoutId:         result.payoutId,
-            internalId:       payout?.id ?? null,
-            status:           result.status,
-            normalizedStatus: result.normalizedStatus,
-            txid:             result.txid,
-            provider:         'triplea',
+            success: true,
+            data: {
+                payoutId:         result.payoutId,
+                internalId:       payout?.id ?? null,
+                status:           result.status,
+                normalizedStatus: result.normalizedStatus,
+                txid:             result.txid,
+                provider:         'triplea',
+            }
         });
     } catch (err) {
-        if (err.isGateway) {
-            return res.status(err.statusCode).json({ error: 'GATEWAY_ERROR', message: err.message });
-        }
         next(err);
     }
 };
  
 // ─────────────────────────────────────────────────────────────────────────────
-//  GET /api/triplea/payout/:payoutId
+//  GET /api/payments/payout/:payoutId
 //  Check the status of any payout (fiat or crypto)
 // ─────────────────────────────────────────────────────────────────────────────
 exports.getPayoutStatus = async (req, res, next) => {
     try {
         const { payoutId } = req.params;
- 
-        const result = await provider().getPayoutStatus(payoutId);
+        const providerName = 'triplea';
+
+        const provider = registry.resolve(providerName);
+        const result = await provider.getPayoutStatus(payoutId);
  
         // Sync DB if we have a matching record
         await prisma.payment.updateMany({
-            where: { gatewayPaymentId: payoutId, providerName: 'triplea' },
+            where: { gatewayPaymentId: payoutId, providerName: providerName },
             data:  { status: result.normalizedStatus },
         }).catch(() => { });
  
-        return res.status(200).json(result);
+        return res.status(200).json({
+            success: true,
+            data: result
+        });
     } catch (err) {
-        if (err.isGateway) {
-            return res.status(err.statusCode).json({ error: 'GATEWAY_ERROR', message: err.message });
-        }
-        next(err);
-    }
-};
-
-
-
- 
-// ─────────────────────────────────────────────────────────────────────────────
-//  GET /api/triplea/currencies
-//  List Triple-A supported currencies (crypto + fiat)
-// ─────────────────────────────────────────────────────────────────────────────
-exports.listCurrencies = async (req, res, next) => {
-    try {
-        const currencies = await provider().getSupportedCurrencies();
-        return res.status(200).json({ currencies });
-    } catch (err) {
-        if (err.isGateway) {
-            return res.status(err.statusCode).json({ error: 'GATEWAY_ERROR', message: err.message });
-        }
         next(err);
     }
 };
  
-
-
+// ─────────────────────────────────────────────────────────────────────────────
+//  POST /api/payments/send
+//  Send a crypto transaction (BitGo)
+// ─────────────────────────────────────────────────────────────────────────────
 exports.transfer = async (req, res, next) => {
   try {
-    const { toAddress, amount, payCurrency, tokenName,walletPassphrase, sequenceId, comment, feeRate } = req.body;
+    const { toAddress, amount, payCurrency, tokenName, walletPassphrase, sequenceId, comment, feeRate } = req.body;
  
     if (!toAddress || !amount) {
-      return res.status(400).json({ error: 'toAddress and amount are required' });
+      throw new ApiError(400, 'toAddress and amount are required', true, '', 'controller:payments', 'VALIDATION_ERROR');
     }
-    console.log(Number(amount))
-    const result   = await paymentService.sendTransaction(
+    
+    const result = await paymentService.sendTransaction(
       toAddress,
       amount,
       payCurrency,
       tokenName,
-      walletPassphrase,
       sequenceId,
+      walletPassphrase,
       comment,
       feeRate,
     );
  
-
-    // 200 = sent and broadcast, 202 = pending approval (wallet policy triggered)
     const httpStatus = result.status === 'pending_approval' ? 202 : 200;
-    return res.status(httpStatus).json(result);
+    return res.status(httpStatus).json({
+        success: true,
+        data: result
+    });
   } catch (err) {
-    console.log(err)
     next(err);
   }
 };
  
-
-exports.sendMany =  async (req, res, next) => {
+// ─────────────────────────────────────────────────────────────────────────────
+//  POST /api/payments/send-many
+//  Send crypto to multiple recipients (BitGo)
+// ─────────────────────────────────────────────────────────────────────────────
+exports.sendMany = async (req, res, next) => {
   try {
     const { recipients, payCurrency, sequenceId, comment, feeRate } = req.body;
  
     if (!Array.isArray(recipients) || !recipients.length) {
-      return res.status(400).json({ error: 'recipients must be a non-empty array' });
+      throw new ApiError(400, 'recipients must be a non-empty array', true, '', 'controller:payments', 'VALIDATION_ERROR');
     }
  
     const provider = registry.resolve('bitgo');
-    const result   = await provider.sendMany({
+    const result = await provider.sendMany({
       recipients,
       payCurrency,
       sequenceId,
@@ -244,59 +247,19 @@ exports.sendMany =  async (req, res, next) => {
     });
  
     const httpStatus = result.status === 'pending_approval' ? 202 : 200;
-    return res.status(httpStatus).json(result);
+    return res.status(httpStatus).json({
+        success: true,
+        data: result
+    });
   } catch (err) {
     next(err);
   }
 };
-
+ 
 // ─────────────────────────────────────────────────────────────────────────────
 //  POST /api/payments/create
+//  Create a payment order/invoice
 // ─────────────────────────────────────────────────────────────────────────────
-// exports.createPayment = async (req, res, next) => {
-//   try {
-//     const {
-//       amount,
-//       currency    = 'usd',
-//       payCurrency,
-//       walletAddress,
-//       provider,        // optional — defaults to DEFAULT_PAYMENT_PROVIDER env var
-//       orderId,
-//       userId
-//     } = req.body;
-
-//     if (!amount || !payCurrency || !walletAddress) {
-//       return res.status(400).json({
-//         error:   'VALIDATION_ERROR',
-//         message: 'amount, payCurrency and walletAddress are required',
-//       });
-//     }
-  
-
-//     const result = await paymentService.createPayment({
-//       userId,
-//       amount,
-//       currency,
-//       payCurrency,
-//       walletAddress,
-//       provider,
-//       orderId,
-//     });
-
-//     return res.status(201).json(result);
-
-//   } catch (err) {
-//     if (err.isGateway) {
-//       return res.status(err.statusCode).json({ error: 'GATEWAY_ERROR', message: err.message });
-//     }
-//     if (err.message?.includes('not registered')) {
-//       return res.status(400).json({ error: 'INVALID_PROVIDER', message: err.message });
-//     }
-//     next(err);
-//   }
-// };
-
-
 exports.createPayment = async (req, res, next) => {
   try {
     const {
@@ -305,8 +268,7 @@ exports.createPayment = async (req, res, next) => {
       payCurrency,
       walletAddress,
       provider,
-      orderId,
-      userId,
+      // orderId,
 
       // Triple‑A specific
       payerName,
@@ -319,13 +281,19 @@ exports.createPayment = async (req, res, next) => {
       cancelUrl,
     } = req.body;
 
-    if (!amount || !payerEmail || !payerName) {
-      return res.status(400).json({
-        error: 'VALIDATION_ERROR',
-        message: 'amount, payerName, payerEmail are required',
-      });
-    }
+    const userId = req.user?.id || 'system';
 
+    if (!amount || !payerEmail || !payerName) {
+      throw new ApiError(
+        400,
+        'amount, payerName, and payerEmail are required',
+        true,
+        '',
+        'controller:payments',
+        'VALIDATION_ERROR'
+      );
+    }
+  const orderId = generateOrderId();
     const result = await paymentService.createPayment({
       userId,
       amount,
@@ -345,32 +313,34 @@ exports.createPayment = async (req, res, next) => {
       cancelUrl,
     });
 
-    return res.status(201).json(result);
-
+    return res.status(201).json({
+        success: true,
+        data: result
+    });
   } catch (err) {
-    if (err.isGateway) {
-      return res.status(err.statusCode).json({ error: 'GATEWAY_ERROR', message: err.message });
-    }
-    if (err.message?.includes('not registered')) {
-      return res.status(400).json({ error: 'INVALID_PROVIDER', message: err.message });
-    }
     next(err);
   }
 };
 
-
-
 // ─────────────────────────────────────────────────────────────────────────────
 //  GET /api/payments/:id
+//  Get status of an individual payment
 // ─────────────────────────────────────────────────────────────────────────────
 exports.getPaymentById = async (req, res, next) => {
   try {
+    const userId = req.user?.id;
+    if (!userId) {
+      throw new ApiError(401, 'Unauthorized access context', true, '', 'controller:payments', 'AUTHENTICATION_REQUIRED');
+    }
 
-    const payment = await paymentService.getPayment(req.params.id, '1234562');
-    return res.status(200).json(payment);
+    const payment = await paymentService.getPayment(req.params.id, userId);
+    return res.status(200).json({
+        success: true,
+        data: payment
+    });
   } catch (err) {
     if (err.name === 'NotFoundError' || err.code === 'P2025') {
-      return res.status(404).json({ error: 'NOT_FOUND', message: 'Payment not found' });
+      return next(new ApiError(404, 'Payment record not found', true, err.stack, 'controller:payments', 'NOT_FOUND'));
     }
     next(err);
   }
@@ -378,18 +348,29 @@ exports.getPaymentById = async (req, res, next) => {
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  GET /api/payments
+//  List all payments scoped to authenticated user
 // ─────────────────────────────────────────────────────────────────────────────
 exports.listPayments = async (req, res, next) => {
   try {
     const { status, provider, page, limit } = req.query;
+    const userId = req.user?.id;
+  
+    if (!userId) {
+      throw new ApiError(401, 'Unauthorized access context', true, '', 'controller:payments', 'AUTHENTICATION_REQUIRED');
+    }
+
     const result = await paymentService.listPayments({
-      userId: '1234562',
+      userId,
       status,
       provider,
       page,
       limit,
     });
-    return res.status(200).json(result);
+
+    return res.status(200).json({
+        success: true,
+        data: result
+    });
   } catch (err) {
     next(err);
   }
@@ -397,15 +378,14 @@ exports.listPayments = async (req, res, next) => {
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  GET /api/payments/estimate
+//  Estimate cryptocurrency pricing based on fiat amount
 // ─────────────────────────────────────────────────────────────────────────────
 exports.estimatePayment = async (req, res, next) => {
   try {
     const { amount, currency = 'usd', payCurrency, provider } = req.query;
 
     if (!amount || !payCurrency) {
-      return res.status(400).json({
-        error: 'VALIDATION_ERROR', message: 'amount and payCurrency are required',
-      });
+      throw new ApiError(400, 'amount and payCurrency are required', true, '', 'controller:payments', 'VALIDATION_ERROR');
     }
 
     const result = await paymentService.estimateAmount({
@@ -415,40 +395,43 @@ exports.estimatePayment = async (req, res, next) => {
       provider,
     });
 
-    return res.status(200).json(result);
+    return res.status(200).json({
+        success: true,
+        data: result
+    });
   } catch (err) {
-    if (err.isGateway) {
-      return res.status(err.statusCode).json({ error: 'GATEWAY_ERROR', message: err.message });
-    }
     next(err);
   }
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  GET /api/payments/currencies
+//  Lists all supported crypto currencies (from active CoinGate)
 // ─────────────────────────────────────────────────────────────────────────────
 exports.listCurrencies = async (req, res, next) => {
   try {
-
-     const  provider  = 'coingate';
-    const currencies   = await paymentService.getSupportedCurrencies(provider);
-    return res.status(200).json({ currencies });
+    const provider = 'coingate';
+    const currencies = await paymentService.getSupportedCurrencies(provider);
+    return res.status(200).json({
+        success: true,
+        data: { currencies }
+    });
   } catch (err) {
-    if (err.isGateway) {
-      return res.status(err.statusCode).json({ error: 'GATEWAY_ERROR', message: err.message });
-    }
     next(err);
   }
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  GET /api/payments/providers
-//  Lists all currently registered providers + live health ping
+//  Lists all currently registered providers + live health status
 // ─────────────────────────────────────────────────────────────────────────────
 exports.listProviders = async (req, res, next) => {
   try {
     const health = await registry.pingAll();
-    return res.status(200).json({ providers: health });
+    return res.status(200).json({
+        success: true,
+        data: { providers: health }
+    });
   } catch (err) {
     next(err);
   }
@@ -457,12 +440,10 @@ exports.listProviders = async (req, res, next) => {
 // ─────────────────────────────────────────────────────────────────────────────
 //  POST /webhooks/:provider
 //  Single generic webhook handler — provider name comes from the URL
-//  e.g. POST /webhooks/nowpayments
-//       POST /webhooks/coinbase
 // ─────────────────────────────────────────────────────────────────────────────
 exports.handleWebhook = async (req, res, next) => {
   // ACK immediately — never let gateway retry due to slow fulfillment
-  res.status(200).json({ received: true });
+  res.status(200).json({ success: true, message: 'Webhook event received' });
 
   try {
     const providerName = req.params.provider;
@@ -480,6 +461,6 @@ exports.handleWebhook = async (req, res, next) => {
     );
 
   } catch (err) {
-    logger.error('[webhook] Unhandled processing error:', err);
+    logger.error(`[webhook] Unhandled webhook processing error for provider ${req.params.provider}:`, err);
   }
 };

@@ -236,7 +236,6 @@ class BitGoProvider extends GatewayInterface {
     }
 
     if (!amount || amount <= 0) {
-      console.log(amount)
       throw new Error('[bitgo] amount must be a positive number');
     }
  
